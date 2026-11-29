@@ -9,7 +9,9 @@
 //!    with several weighted futures ([`TrajectoryMode`]) whose uncertainty grows
 //!    with the lookahead. [`Forecaster`]s turn observed [`AgentTrack`]s into a
 //!    [`ForecastSet`]: [`ConstantVelocityForecaster`] is classical,
-//!    [`LearnedForecaster`] wraps any [`InferenceModel`], and
+//!    [`LearnedForecaster`] and [`LearnedTrajectoryForecaster`] wrap any
+//!    [`InferenceModel`] (trained ETH/UCY pedestrian models ship in
+//!    `models/eth_ucy`), and
 //!    [`BlendedForecaster`] mixes the two so a learned forecast never removes
 //!    the physically plausible one. [`ObstacleTracker`] turns raw
 //!    detections into those tracks.
@@ -34,8 +36,11 @@ mod forecast;
 mod forecasters;
 mod hybrid;
 mod model;
+#[cfg(feature = "onnx")]
+mod onnx;
 mod rng;
 mod tracking;
+mod trajectory_forecaster;
 
 pub use error::ForesightError;
 pub use forecast::{AgentForecast, ForecastSet, TimedState, TrajectoryMode, WorldForecast};
@@ -49,8 +54,11 @@ pub use hybrid::{
 pub use model::{
     check_output, Activation, DenseLayer, FnModel, InferenceModel, MlpModel, ModelSpec,
 };
+#[cfg(feature = "onnx")]
+pub use onnx::OnnxModel;
 pub use rng::SplitMix64;
 pub use tracking::{Detection, ObstacleTracker, ObstacleTrackerConfig, Track};
+pub use trajectory_forecaster::LearnedTrajectoryForecaster;
 
 /// Re-exported vector type used for positions (metres) and velocities (m/s).
 pub use glam::DVec3;

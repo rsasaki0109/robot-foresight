@@ -22,8 +22,46 @@ classical algorithms are interchangeable. It is the shared core of
   fallback for a learned one.
 - **The boundary to learned models.** `InferenceModel` is a fixed-size `f32`
   vector in and out, checked for shape and finiteness. `MlpModel` loads dense
-  networks from JSON; `FnModel` wraps a closure; ONNX or accelerator runtimes
-  belong in an adapter crate.
+  networks from JSON; `OnnxModel` (feature `onnx`) runs ONNX files in pure
+  Rust; `FnModel` wraps a closure. `LearnedTrajectoryForecaster` decodes a
+  whole trajectory per mode.
+
+## Trained pedestrian forecasters (ETH/UCY)
+
+`models/eth_ucy/` holds five multimodal pedestrian forecasters for
+`LearnedTrajectoryForecaster::eth_ucy`, each trained on four of the five
+ETH/UCY scenes and named after the scene it never saw
+(`eth_ucy_traj_wo_<scene>`), as `MlpModel` JSON and as ONNX (feature `onnx`,
+pure Rust via tract; both give the same outputs). 3.2 s of history in, three
+4.8 s trajectories with probabilities out. On the held-out scene (ADE / FDE in
+metres, `cargo run --release --example eth_ucy_eval`):
+
+| scene | windows | constant velocity | learned, most likely mode | learned, best of 3 modes |
+|---|---:|---:|---:|---:|
+| ETH | 364 | 1.075 / 2.282 | 1.076 / 2.236 | **0.760 / 1.504** |
+| HOTEL | 1197 | 0.319 / 0.614 | 0.345 / 0.662 | **0.231 / 0.419** |
+| UNIV | 14295 | 0.458 / 1.022 | 0.501 / 1.105 | **0.343 / 0.752** |
+| ZARA1 | 2356 | 0.427 / 0.952 | 0.471 / 1.043 | **0.335 / 0.745** |
+| ZARA2 | 5910 | 0.324 / 0.724 | 0.337 / 0.750 | **0.234 / 0.514** |
+
+The most likely mode alone is no better than constant velocity, as is usual
+for a small multimodal model on these scenes; the three modes together cover
+the true future 25-30 % more closely. Planners use every mode with its
+probability, and `BlendedForecaster` keeps the constant-velocity future in the
+mix.
+
+Reproduce (Python 3, `pip install -r training/requirements.txt`):
+
+```bash
+python3 training/download.py     # data/eth_ucy/*.txt (not redistributed here)
+python3 training/train.py        # models/eth_ucy/*.json, *.onnx, metrics.json
+```
+
+The data are the BIWI (Pellegrini et al., ICCV 2009) and UCY (Lerner et al.,
+Eurographics 2007) pedestrian datasets, downloaded from the copies distributed
+with [Trajectron++](https://github.com/StanfordASL/Trajectron-plus-plus); they
+are not part of this repository, and their use is subject to their authors'
+terms. The weights were trained on them.
 
 Everything is deterministic: randomness comes from a seeded `SplitMix64`,
 candidates are evaluated in proposer order and ties are broken by that order.
@@ -35,9 +73,11 @@ robot_foresight = { git = "https://github.com/rsasaki0109/robot-foresight", tag 
 
 ```bash
 cargo test
+cargo test --features onnx
 ```
 
-Dependencies: `glam`, `serde`, `serde_json`, `thiserror`.
+Dependencies: `glam`, `serde`, `serde_json`, `thiserror`; `tract-onnx` with the
+`onnx` feature.
 
 ## History
 

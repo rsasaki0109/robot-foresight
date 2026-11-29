@@ -1,0 +1,57 @@
+{
+  "eth": {
+    "model_id": "eth_ucy_traj_wo_eth",
+    "train_samples": 23758,
+    "samples": 364,
+    "cv_ade_m": 1.0754581149243085,
+    "cv_fde_m": 2.2818901193344994,
+    "likely_ade_m": 1.0756552979384901,
+    "likely_fde_m": 2.2361032201008273,
+    "min3_ade_m": 0.7601921899903507,
+    "min3_fde_m": 1.5041581949645904
+  },
+  "hotel": {
+    "model_id": "eth_ucy_traj_wo_hotel",
+    "train_samples": 22925,
+    "samples": 1197,
+    "cv_ade_m": 0.31935553794768473,
+    "cv_fde_m": 0.6141975338782535,
+    "likely_ade_m": 0.34523212606637976,
+    "likely_fde_m": 0.6622609234179826,
+    "min3_ade_m": 0.23142425336871267,
+    "min3_fde_m": 0.41857901150301635
+  },
+  "univ": {
+    "model_id": "eth_ucy_traj_wo_univ",
+    "train_samples": 9827,
+    "samples": 14295,
+    "cv_ade_m": 0.4581534327444172,
+    "cv_fde_m": 1.0220741769877855,
+    "likely_ade_m": 0.5006601332091432,
+    "likely_fde_m": 1.1047171533546998,
+    "min3_ade_m": 0.34222017526228965,
+    "min3_fde_m": 0.7523581860840459
+  },
+  "zara1": {
+    "model_id": "eth_ucy_traj_wo_zara1",
+    "train_samples": 21766,
+    "samples": 2356,
+    "cv_ade_m": 0.4272228300853505,
+    "cv_fde_m": 0.9523767964118365,
+    "likely_ade_m": 0.4713202953635922,
+    "likely_fde_m": 1.0433174046446492,
+    "min3_ade_m": 0.33505218241078566,
+    "min3_fde_m": 0.7453544344637736
+  },
+  "zara2": {
+    "model_id": "eth_ucy_traj_wo_zara2",
+    "train_samples": 18212,
+    "samples": 5910,
+    "cv_ade_m": 0.3239369293046705,
+    "cv_fde_m": 0.7244143475246207,
+    "likely_ade_m": 0.3370085349584408,
+    "likely_fde_m": 0.7497667057204638,
+    "min3_ade_m": 0.23412989612429178,
+    "min3_fde_m": 0.5143114227522243
+  }
+}
