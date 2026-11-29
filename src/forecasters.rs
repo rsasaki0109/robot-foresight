@@ -154,6 +154,7 @@ impl Forecaster for ConstantVelocityForecaster {
             agents.push(AgentForecast {
                 agent_id: track.agent_id,
                 radius_m: track.radius_m,
+                half_height_m: 0.0,
                 sigma0_m: self.sigma0_m,
                 sigma_growth_mps: self.sigma_growth_mps,
                 modes: vec![TrajectoryMode {
@@ -277,6 +278,7 @@ impl<M: InferenceModel> Forecaster for LearnedForecaster<M> {
             agents.push(AgentForecast {
                 agent_id: track.agent_id,
                 radius_m: track.radius_m,
+                half_height_m: 0.0,
                 sigma0_m: self.sigma0_m,
                 sigma_growth_mps: self.sigma_growth_mps,
                 modes,
@@ -347,6 +349,7 @@ impl<A: Forecaster, B: Forecaster> Forecaster for BlendedForecaster<A, B> {
             agents.push(AgentForecast {
                 agent_id: pa.agent_id,
                 radius_m: pa.radius_m.max(pb.radius_m),
+                half_height_m: pa.half_height_m.max(pb.half_height_m),
                 sigma0_m: pa.sigma0_m.max(pb.sigma0_m),
                 sigma_growth_mps: pa.sigma_growth_mps.max(pb.sigma_growth_mps),
                 modes,

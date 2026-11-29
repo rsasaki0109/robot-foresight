@@ -66,6 +66,20 @@ pub struct AgentForecast {
     pub sigma_growth_mps: f64,
     /// Possible futures.
     pub modes: Vec<TrajectoryMode>,
+    /// Vertical half-length (m) of the agent's body: `0` for a sphere of
+    /// `radius_m` around each mode position, otherwise an upright capsule
+    /// from `z - half_height_m` to `z + half_height_m` (a person, a
+    /// vehicle). A capsule's position uncertainty is horizontal only: it
+    /// walks or drives on the ground, and its height is known.
+    #[serde(default)]
+    pub half_height_m: f64,
+}
+
+/// Horizontal and vertical offsets from an upright capsule's axis (a
+/// sphere when `half_height` is 0) at `pos` to `center`.
+fn capsule_offsets(pos: DVec3, half_height: f64, center: DVec3) -> (f64, f64) {
+    let dz = ((center.z - pos.z).abs() - half_height).max(0.0);
+    ((center - pos).truncate().length(), dz)
 }
 
 impl AgentForecast {
@@ -86,6 +100,9 @@ impl AgentForecast {
         }
         if !(self.sigma_growth_mps.is_finite() && self.sigma_growth_mps >= 0.0) {
             return Err(bad("sigma_growth_mps"));
+        }
+        if !(self.half_height_m.is_finite() && self.half_height_m >= 0.0) {
+            return Err(bad("half_height_m"));
         }
         if self.modes.is_empty() {
             return Err(bad("no modes"));
@@ -123,6 +140,11 @@ impl AgentForecast {
     /// `R` under a Gaussian position error of standard deviation `sigma`:
     /// `p = Phi((R - d) / sigma)`. With `sigma = 0` this is the exact
     /// indicator `d < R`.
+    ///
+    /// For a capsule (`half_height_m > 0`) the error is horizontal: at a
+    /// vertical gap `dz` beyond the capsule's ends, its cross-section has
+    /// radius `r = sqrt(R^2 - dz^2)` (none when `dz >= R`), and
+    /// `p = Phi((r - d_h) / sigma)` for the horizontal distance `d_h`.
     #[must_use]
     pub fn collision_probability(
         &self,
@@ -142,7 +164,15 @@ impl AgentForecast {
             let Some(pos) = mode.position_at(t_s) else {
                 continue;
             };
-            let d = pos.distance(center_m);
+            let (reach, d) = if self.half_height_m > 0.0 {
+                let (dh, dz) = capsule_offsets(pos, self.half_height_m, center_m);
+                if dz >= reach {
+                    continue;
+                }
+                ((reach * reach - dz * dz).sqrt(), dh)
+            } else {
+                (reach, pos.distance(center_m))
+            };
             let hit = if sigma <= 1e-12 {
                 if d < reach {
                     1.0
@@ -157,14 +187,18 @@ impl AgentForecast {
         p.clamp(0.0, 1.0)
     }
 
-    /// Distance (m) from `center_m` to the surface of this agent's most
-    /// likely position at `t_s`, minus `radius_m` (negative when overlapping).
+    /// Distance (m) from `center_m` to the surface of this agent (sphere or
+    /// capsule) at its nearest mode position at `t_s`, minus `radius_m`
+    /// (negative when overlapping).
     #[must_use]
     pub fn clearance(&self, center_m: DVec3, radius_m: f64, t_s: f64) -> f64 {
         self.modes
             .iter()
             .filter_map(|m| m.position_at(t_s))
-            .map(|p| p.distance(center_m) - radius_m - self.radius_m)
+            .map(|p| {
+                let (dh, dz) = capsule_offsets(p, self.half_height_m, center_m);
+                dh.hypot(dz) - radius_m - self.radius_m
+            })
             .fold(f64::INFINITY, f64::min)
     }
 }
@@ -269,6 +303,7 @@ mod tests {
         AgentForecast {
             agent_id: 1,
             radius_m: 0.3,
+            half_height_m: 0.0,
             sigma0_m: 0.0,
             sigma_growth_mps,
             modes: vec![TrajectoryMode {
@@ -370,5 +405,35 @@ mod tests {
         assert!((normal_cdf(0.0) - 0.5).abs() < 1e-7);
         assert!((normal_cdf(1.96) - 0.975).abs() < 1e-3);
         assert!(normal_cdf(-8.0) < 1e-6);
+    }
+
+    #[test]
+    fn capsules_are_tall_and_uncertain_only_horizontally() {
+        // A 1.8 m person: centre 0.9 m, half-height 0.62 m, radius 0.28 m.
+        let mut person = walker(0.0);
+        person.radius_m = 0.28;
+        person.half_height_m = 0.62;
+        for m in &mut person.modes {
+            for s in &mut m.states {
+                s.position_m.z = 0.9;
+            }
+        }
+        let p = |c: DVec3| person.collision_probability(0.0, c, 0.15, 0.0);
+        assert_eq!(p(DVec3::new(0.3, 0.0, 0.2)), 1.0, "beside the shins");
+        assert_eq!(p(DVec3::new(0.3, 0.0, 1.4)), 1.0, "beside the shoulders");
+        assert_eq!(p(DVec3::new(0.5, 0.0, 1.0)), 0.0, "clear to the side");
+        assert_eq!(p(DVec3::new(0.0, 0.0, 1.9)), 1.0, "on the head");
+        assert_eq!(p(DVec3::new(0.0, 0.0, 2.0)), 0.0, "clear above");
+        // Horizontal uncertainty does not reach over the head...
+        person.sigma0_m = 0.5;
+        assert_eq!(
+            person.collision_probability(0.0, DVec3::new(0.0, 0.0, 2.0), 0.15, 0.0),
+            0.0
+        );
+        // ...but does to the side.
+        assert!(person.collision_probability(0.0, DVec3::new(0.6, 0.0, 1.0), 0.15, 0.0) > 0.2);
+        assert!((person.clearance(DVec3::new(0.0, 0.0, 2.2), 0.15, 0.0) - 0.25).abs() < 1e-9);
+        person.half_height_m = -1.0;
+        assert!(person.validate().is_err());
     }
 }

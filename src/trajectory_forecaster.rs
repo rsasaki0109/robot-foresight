@@ -192,6 +192,7 @@ impl<M: InferenceModel> Forecaster for LearnedTrajectoryForecaster<M> {
             agents.push(AgentForecast {
                 agent_id: track.agent_id,
                 radius_m: track.radius_m,
+                half_height_m: 0.0,
                 sigma0_m: self.sigma0_m,
                 sigma_growth_mps: self.sigma_growth_mps,
                 modes: self.modes(&out, last),
