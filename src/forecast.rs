@@ -312,8 +312,9 @@ impl WorldForecast for ForecastSet {
 }
 
 /// Below this many standard deviations `normal_cdf` is exactly 0 (its `erf`
-/// rounds to -1), so a mode that far away adds nothing.
-const FAR_SIGMAS: f64 = -10.0;
+/// rounds to -1, from about -8.375 on), so a mode that far away adds
+/// nothing.
+const FAR_SIGMAS: f64 = -8.4;
 
 /// Standard normal CDF via `erf` (Abramowitz-Stegun 7.1.26, |error| < 1.5e-7).
 fn normal_cdf(x: f64) -> f64 {
@@ -422,8 +423,10 @@ mod tests {
         let mut z = FAR_SIGMAS;
         while z > -60.0 {
             assert_eq!(normal_cdf(z), 0.0, "at {z}");
-            z -= 0.01;
+            z -= if z > -12.0 { 0.0001 } else { 0.01 };
         }
+        // And not much further in: the cutoff skips almost all it can.
+        assert!(normal_cdf(-8.3) > 0.0);
     }
 
     #[test]
