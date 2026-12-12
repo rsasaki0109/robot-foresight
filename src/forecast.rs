@@ -38,7 +38,7 @@ impl TrajectoryMode {
         if t_s <= first.t_s {
             return Some(first.position_m);
         }
-        let idx = self.states.partition_point(|s| s.t_s <= t_s);
+        let idx = self.index_after(t_s);
         if idx >= self.states.len() {
             let last = self.states[self.states.len() - 1];
             return Some(last.position_m + last.velocity_mps * (t_s - last.t_s));
@@ -50,6 +50,34 @@ impl TrajectoryMode {
             return Some(b.position_m);
         }
         Some(a.position_m.lerp(b.position_m, (t_s - a.t_s) / span))
+    }
+
+    /// The first state after `t_s` (at or after the first state), as
+    /// `partition_point` finds it. States are usually evenly spaced, so
+    /// it tries the index that spacing gives first and searches only if
+    /// that is not it.
+    fn index_after(&self, t_s: f64) -> usize {
+        let s = &self.states;
+        let n = s.len();
+        // A planner looks far past the forecast's horizon more often than
+        // inside it.
+        if n == 0 || s[n - 1].t_s <= t_s {
+            return n;
+        }
+        if n >= 2 {
+            let step = s[1].t_s - s[0].t_s;
+            if step > 0.0 {
+                let guess = (t_s - s[0].t_s) / step;
+                if guess >= 0.0 && guess < n as f64 {
+                    // Truncation is the floor for a non-negative guess.
+                    let g = guess as usize + 1;
+                    if s[g - 1].t_s <= t_s && (g == n || s[g].t_s > t_s) {
+                        return g;
+                    }
+                }
+            }
+        }
+        s.partition_point(|x| x.t_s <= t_s)
     }
 }
 
@@ -179,6 +207,10 @@ impl AgentForecast {
                 } else {
                     0.0
                 }
+            } else if reach - d < FAR_SIGMAS * sigma {
+                // normal_cdf is exactly 0 this far out: skip its erf (most
+                // agents are far from most places a planner asks about).
+                continue;
             } else {
                 normal_cdf((reach - d) / sigma)
             };
@@ -279,6 +311,10 @@ impl WorldForecast for ForecastSet {
     }
 }
 
+/// Below this many standard deviations `normal_cdf` is exactly 0 (its `erf`
+/// rounds to -1), so a mode that far away adds nothing.
+const FAR_SIGMAS: f64 = -10.0;
+
 /// Standard normal CDF via `erf` (Abramowitz-Stegun 7.1.26, |error| < 1.5e-7).
 fn normal_cdf(x: f64) -> f64 {
     0.5 * (1.0 + erf(x / std::f64::consts::SQRT_2))
@@ -342,6 +378,52 @@ mod tests {
         };
         assert_eq!(mode.position_at(1.0), Some(DVec3::Y * 2.0));
         assert_eq!(mode.position_at(-1.0), Some(DVec3::ZERO));
+    }
+
+    #[test]
+    fn index_after_matches_a_search() {
+        let mode = |times: &[f64]| TrajectoryMode {
+            probability: 1.0,
+            states: times
+                .iter()
+                .map(|&t_s| TimedState {
+                    t_s,
+                    position_m: DVec3::ZERO,
+                    velocity_mps: DVec3::ZERO,
+                })
+                .collect(),
+        };
+        let even: Vec<f64> = (0..31).map(|k| 3.0 + f64::from(k) * 0.1).collect();
+        let mut capped = even.clone();
+        capped.extend([6.0, 6.0]);
+        for times in [
+            even,
+            capped,
+            vec![0.0, 0.5, 0.6, 2.0, 2.0, 7.5],
+            vec![1.0, 1.0, 1.0],
+            vec![2.0],
+        ] {
+            let m = mode(&times);
+            let mut t = -1.0;
+            while t < 12.0 {
+                let want = m.states.partition_point(|s| s.t_s <= t);
+                assert_eq!(m.index_after(t), want, "{times:?} at {t}");
+                t += 0.0137;
+            }
+            for &t in &times {
+                assert_eq!(m.index_after(t), m.states.partition_point(|s| s.t_s <= t));
+            }
+        }
+    }
+
+    #[test]
+    fn normal_cdf_is_exactly_zero_past_the_cutoff() {
+        // What lets collision_probability skip modes that far away.
+        let mut z = FAR_SIGMAS;
+        while z > -60.0 {
+            assert_eq!(normal_cdf(z), 0.0, "at {z}");
+            z -= 0.01;
+        }
     }
 
     #[test]
