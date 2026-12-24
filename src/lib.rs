@@ -43,7 +43,9 @@ mod tracking;
 mod trajectory_forecaster;
 
 pub use error::ForesightError;
-pub use forecast::{AgentForecast, ForecastSet, TimedState, TrajectoryMode, WorldForecast};
+pub use forecast::{
+    AgentForecast, ForecastAt, ForecastSet, TimedState, TrajectoryMode, WorldForecast,
+};
 pub use forecasters::{
     AgentTrack, BlendedForecaster, ConstantVelocityForecaster, Forecaster, LearnedForecaster,
 };

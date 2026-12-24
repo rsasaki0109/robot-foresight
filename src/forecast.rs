@@ -185,38 +185,16 @@ impl AgentForecast {
         if total <= 0.0 {
             return 0.0;
         }
-        let sigma = self.sigma_at(created_at_s, t_s);
-        let reach = radius_m + self.radius_m;
-        let mut p = 0.0;
-        for mode in &self.modes {
-            let Some(pos) = mode.position_at(t_s) else {
-                continue;
-            };
-            let (reach, d) = if self.half_height_m > 0.0 {
-                let (dh, dz) = capsule_offsets(pos, self.half_height_m, center_m);
-                if dz >= reach {
-                    continue;
-                }
-                ((reach * reach - dz * dz).sqrt(), dh)
-            } else {
-                (reach, pos.distance(center_m))
-            };
-            let hit = if sigma <= 1e-12 {
-                if d < reach {
-                    1.0
-                } else {
-                    0.0
-                }
-            } else if reach - d < FAR_SIGMAS * sigma {
-                // normal_cdf is exactly 0 this far out: skip its erf (most
-                // agents are far from most places a planner asks about).
-                continue;
-            } else {
-                normal_cdf((reach - d) / sigma)
-            };
-            p += mode.probability / total * hit;
-        }
-        p.clamp(0.0, 1.0)
+        let shape = (
+            self.radius_m,
+            self.half_height_m,
+            self.sigma_at(created_at_s, t_s),
+        );
+        let ways = self
+            .modes
+            .iter()
+            .filter_map(|m| Some((m.probability / total, m.position_at(t_s)?)));
+        hit_by(shape, ways, center_m, radius_m)
     }
 
     /// Distance (m) from `center_m` to the surface of this agent (sphere or
@@ -232,6 +210,81 @@ impl AgentForecast {
                 dh.hypot(dz) - radius_m - self.radius_m
             })
             .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// The probability that an agent of (radius, half height, position standard
+/// deviation), in one of `ways` (probability, position), hits a sphere at
+/// `center_m`: see [`AgentForecast::collision_probability`].
+fn hit_by(
+    (own_radius_m, half_height_m, sigma): (f64, f64, f64),
+    ways: impl Iterator<Item = (f64, DVec3)>,
+    center_m: DVec3,
+    radius_m: f64,
+) -> f64 {
+    let reach = radius_m + own_radius_m;
+    let hit = |pos: DVec3| {
+        let (reach, d) = if half_height_m > 0.0 {
+            let (dh, dz) = capsule_offsets(pos, half_height_m, center_m);
+            if dz >= reach {
+                return 0.0;
+            }
+            ((reach * reach - dz * dz).sqrt(), dh)
+        } else {
+            (reach, pos.distance(center_m))
+        };
+        if sigma <= 1e-12 {
+            if d < reach {
+                1.0
+            } else {
+                0.0
+            }
+        } else if reach - d < FAR_SIGMAS * sigma {
+            // normal_cdf is exactly 0 this far out: skip its erf (most
+            // agents are far from most places a planner asks about).
+            0.0
+        } else {
+            normal_cdf((reach - d) / sigma)
+        }
+    };
+    let mut p = 0.0;
+    // Modes that part only later are in the same place until then.
+    let mut last: Option<(DVec3, f64)> = None;
+    for (share, pos) in ways {
+        let there = last.filter(|(at, _)| *at == pos);
+        let (_, h) = *last.insert(there.unwrap_or_else(|| (pos, hit(pos))));
+        p += share * h;
+    }
+    p.clamp(0.0, 1.0)
+}
+
+/// A [`ForecastSet`] at one time: where each agent may be then, worked out
+/// once for a planner that asks about many places at that time.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ForecastAt {
+    /// Each agent's (radius, half height, position standard deviation) and
+    /// where its ways end in `ways`.
+    agents: Vec<((f64, f64, f64), usize)>,
+    /// The agents' modes in turn: (probability, position).
+    ways: Vec<(f64, DVec3)>,
+}
+
+impl ForecastAt {
+    /// As [`WorldForecast::collision_probability`] of the forecast it was
+    /// made from, at its time: the same to the last bit.
+    #[must_use]
+    pub fn collision_probability(&self, center_m: DVec3, radius_m: f64) -> f64 {
+        let mut from = 0;
+        let free: f64 = self
+            .agents
+            .iter()
+            .map(|&(shape, to)| {
+                let ways = self.ways[from..to].iter().copied();
+                from = to;
+                1.0 - hit_by(shape, ways, center_m, radius_m)
+            })
+            .product();
+        (1.0 - free).clamp(0.0, 1.0)
     }
 }
 
@@ -270,6 +323,26 @@ impl ForecastSet {
             horizon_s: 0.0,
             agents: Vec::new(),
         }
+    }
+
+    /// The forecast at absolute time `t_s`.
+    #[must_use]
+    pub fn at(&self, t_s: f64) -> ForecastAt {
+        let mut at = ForecastAt::default();
+        for a in &self.agents {
+            let total: f64 = a.modes.iter().map(|m| m.probability).sum();
+            if total > 0.0 {
+                at.ways.extend(
+                    a.modes
+                        .iter()
+                        .filter_map(|m| Some((m.probability / total, m.position_at(t_s)?))),
+                );
+            }
+            let sigma = a.sigma_at(self.created_at_s, t_s);
+            at.agents
+                .push(((a.radius_m, a.half_height_m, sigma), at.ways.len()));
+        }
+        at
     }
 
     /// Validates every agent.
@@ -520,5 +593,47 @@ mod tests {
         assert!((person.clearance(DVec3::new(0.0, 0.0, 2.2), 0.15, 0.0) - 0.25).abs() < 1e-9);
         person.half_height_m = -1.0;
         assert!(person.validate().is_err());
+    }
+
+    #[test]
+    fn the_forecast_at_a_time_answers_as_the_forecast_does() {
+        let mode = |probability, velocity_mps: DVec3| TrajectoryMode {
+            probability,
+            states: (0..5)
+                .map(|k| TimedState {
+                    t_s: f64::from(k) * 0.3,
+                    position_m: velocity_mps * f64::from(k) * 0.3,
+                    velocity_mps,
+                })
+                .collect(),
+        };
+        let agent = |half_height_m, sigma0_m, modes| AgentForecast {
+            half_height_m,
+            sigma0_m,
+            modes,
+            ..walker(0.1)
+        };
+        let set = ForecastSet {
+            created_at_s: 0.0,
+            horizon_s: 1.2,
+            agents: vec![
+                agent(0.0, 0.1, vec![mode(0.6, DVec3::X), mode(0.3, DVec3::NEG_Y)]),
+                agent(0.8, 0.0, vec![mode(1.0, DVec3::new(0.5, 0.7, 0.0))]),
+                agent(0.0, 0.1, vec![]),
+                agent(0.0, 0.1, vec![mode(0.0, DVec3::X)]),
+            ],
+        };
+        for k in 0..40 {
+            let t = f64::from(k) * 0.07 - 0.1;
+            let at = set.at(t);
+            for (x, y, z) in [(0.0, 0.0, 0.0), (0.9, 0.1, 0.4), (0.3, -0.8, 1.2)] {
+                let p = DVec3::new(x, y, z);
+                let (a, b) = (
+                    at.collision_probability(p, 0.2),
+                    set.collision_probability(p, 0.2, t),
+                );
+                assert_eq!(a.to_bits(), b.to_bits(), "{p} at {t}");
+            }
+        }
     }
 }
